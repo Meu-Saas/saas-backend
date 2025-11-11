@@ -42,7 +42,8 @@ async def register(user_data: UserCreate):
         return User(
             id=user['id'],
             email=user['email'],
-            full_name=user['full_name']
+            full_name=user['full_name'],
+            created_at=user.get('created_at')
         )
     except HTTPException:
         raise
