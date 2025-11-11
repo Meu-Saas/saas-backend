@@ -53,13 +53,23 @@ class Database:
         try:
             async with self.pool.acquire() as conn:
                 from pathlib import Path
-                migrations_file = Path(__file__).parent.parent.parent / "migrations" / "001_initial_schema.sql"
+                migrations_dir = Path(__file__).parent.parent.parent / "migrations"
                 
-                with open(migrations_file, "r") as f:
-                    migration_sql = f.read()
+                migration_files = sorted(migrations_dir.glob("*.sql"))
                 
-                await conn.execute(migration_sql)
-                logger.info("Database migrations completed successfully")
+                if not migration_files:
+                    logger.warning("No migration files found")
+                    return
+                
+                for migration_file in migration_files:
+                    logger.info(f"Running migration: {migration_file.name}")
+                    with open(migration_file, "r") as f:
+                        migration_sql = f.read()
+                    
+                    await conn.execute(migration_sql)
+                    logger.info(f"Migration {migration_file.name} completed successfully")
+                
+                logger.info(f"All {len(migration_files)} migrations completed successfully")
         except Exception as e:
             logger.error(f"Failed to run migrations: {e}")
             raise
