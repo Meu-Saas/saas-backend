@@ -16,24 +16,24 @@ class AIService:
         
         try:
             prompt = f"""
-Analyze the following meeting transcription and provide a structured analysis:
+Analise a seguinte transcrição de reunião e forneça uma análise estruturada em português brasileiro:
 
-Account: {account_name}
-Meeting: {meeting_title}
+Conta: {account_name}
+Reunião: {meeting_title}
 
-Transcription:
+Transcrição:
 {transcription}
 
-Please provide:
-1. Executive Summary (2-3 sentences)
-2. Meeting Context (what was discussed)
-3. Pain Points (list of client challenges mentioned)
-4. Suggested Solutions (based on pain points)
-5. Next Steps (action items)
-6. Email Suggestion (draft follow-up email)
-7. CRM Update Summary (brief summary for CRM notes)
+Por favor, forneça:
+1. Resumo Executivo (2-3 frases)
+2. Contexto da Reunião (o que foi discutido)
+3. Pontos de Dor (lista de desafios do cliente mencionados)
+4. Soluções Sugeridas (baseadas nos pontos de dor)
+5. Próximos Passos (itens de ação)
+6. Sugestão de Email (rascunho de email de acompanhamento)
+7. Resumo de Atualização do CRM (resumo breve para notas do CRM)
 
-Format your response as JSON with these exact keys:
+Formate sua resposta como JSON com estas chaves exatas:
 - executive_summary
 - meeting_context
 - pain_points (array)
@@ -46,7 +46,7 @@ Format your response as JSON with these exact keys:
             response = self.client.chat.completions.create(
                 model="gpt-3.5-turbo",
                 messages=[
-                    {"role": "system", "content": "You are a sales assistant specialized in Key Account Management. Analyze meetings and provide actionable insights."},
+                    {"role": "system", "content": "Você é um assistente de vendas especializado em Key Account Management. Analise reuniões e forneça insights acionáveis em português brasileiro."},
                     {"role": "user", "content": prompt}
                 ],
                 temperature=0.7,
@@ -71,37 +71,37 @@ Format your response as JSON with these exact keys:
         word_count = len(words)
         
         return {
-            "executive_summary": f"Meeting with {account_name} regarding {meeting_title}. Discussed key business challenges and potential solutions. Strong engagement and interest in moving forward.",
-            "meeting_context": f"This was a {word_count}-word discussion covering the client's current situation, challenges, and opportunities for improvement.",
+            "executive_summary": f"Reunião com {account_name} sobre {meeting_title}. Discutimos os principais desafios de negócio e potenciais soluções. Forte engajamento e interesse em avançar.",
+            "meeting_context": f"Esta foi uma discussão de {word_count} palavras cobrindo a situação atual do cliente, desafios e oportunidades de melhoria.",
             "pain_points": [
-                "Need for better process efficiency",
-                "Lack of integrated tools",
-                "Difficulty tracking key metrics"
+                "Necessidade de melhor eficiência de processos",
+                "Falta de ferramentas integradas",
+                "Dificuldade em rastrear métricas-chave"
             ],
             "suggested_solutions": [
-                "Implement automated workflow system",
-                "Integrate existing tools into unified platform",
-                "Set up real-time dashboard for metrics tracking"
+                "Implementar sistema de workflow automatizado",
+                "Integrar ferramentas existentes em plataforma unificada",
+                "Configurar dashboard em tempo real para rastreamento de métricas"
             ],
             "next_steps": [
-                "Schedule follow-up demo",
-                "Prepare detailed proposal",
-                "Connect with technical team",
-                "Send pricing information"
+                "Agendar demonstração de acompanhamento",
+                "Preparar proposta detalhada",
+                "Conectar com equipe técnica",
+                "Enviar informações de preços"
             ],
-            "email_suggestion": f"Hi [Name],\n\nThank you for taking the time to meet today. I really enjoyed our discussion about {meeting_title}.\n\nBased on our conversation, I understand your main challenges are around process efficiency and tool integration. I believe we can help address these with our solution.\n\nNext steps:\n- I'll send over a detailed proposal by end of week\n- Let's schedule a demo for next week\n\nLooking forward to working together!\n\nBest regards",
-            "crm_update_summary": f"Met with {account_name} - {meeting_title}. Positive engagement. Identified 3 key pain points. Proposed solutions well-received. Next: send proposal and schedule demo."
+            "email_suggestion": f"Olá [Nome],\n\nObrigado por dedicar seu tempo para a reunião de hoje. Gostei muito da nossa discussão sobre {meeting_title}.\n\nCom base na nossa conversa, entendo que seus principais desafios estão relacionados à eficiência de processos e integração de ferramentas. Acredito que podemos ajudar a resolver isso com nossa solução.\n\nPróximos passos:\n- Enviarei uma proposta detalhada até o final da semana\n- Vamos agendar uma demonstração para a próxima semana\n\nAguardo ansiosamente para trabalharmos juntos!\n\nAtenciosamente",
+            "crm_update_summary": f"Reunião com {account_name} - {meeting_title}. Engajamento positivo. Identificados 3 pontos de dor principais. Soluções propostas bem recebidas. Próximo: enviar proposta e agendar demonstração."
         }
     
     def _parse_text_response(self, content: str) -> Dict:
         return {
-            "executive_summary": "AI analysis completed. Please review the full transcription for details.",
+            "executive_summary": "Análise de IA concluída. Por favor, revise a transcrição completa para detalhes.",
             "meeting_context": content[:200] if len(content) > 200 else content,
-            "pain_points": ["Extracted from AI response"],
-            "suggested_solutions": ["Review AI recommendations"],
-            "next_steps": ["Follow up with client"],
-            "email_suggestion": "Please customize based on meeting discussion.",
-            "crm_update_summary": "Meeting analyzed by AI. Review insights for details."
+            "pain_points": ["Extraído da resposta da IA"],
+            "suggested_solutions": ["Revisar recomendações da IA"],
+            "next_steps": ["Fazer acompanhamento com cliente"],
+            "email_suggestion": "Por favor, personalize com base na discussão da reunião.",
+            "crm_update_summary": "Reunião analisada por IA. Revise os insights para detalhes."
         }
 
 
