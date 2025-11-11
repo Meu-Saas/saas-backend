@@ -1,120 +1,172 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List
-from datetime import datetime
-import uuid
-from app.schemas.opportunity import OpportunityCreate, Opportunity, OpportunityUpdate
+from typing import List, Optional
+from datetime import datetime, date
+from pydantic import BaseModel
+from decimal import Decimal
 from app.schemas.user import User
 from app.dependencies import get_current_user
-from app.models.database import db
+from app.core.database import db
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/opportunities", tags=["opportunities"])
 
 
-@router.post("", response_model=Opportunity, status_code=status.HTTP_201_CREATED)
+class OpportunityCreate(BaseModel):
+    account_id: int
+    title: str
+    value: Decimal
+    status: str
+    expected_close_date: Optional[date] = None
+    notes: Optional[str] = None
+
+
+class OpportunityUpdate(BaseModel):
+    title: Optional[str] = None
+    value: Optional[Decimal] = None
+    status: Optional[str] = None
+    expected_close_date: Optional[date] = None
+    notes: Optional[str] = None
+
+
+class OpportunityResponse(BaseModel):
+    id: int
+    user_id: int
+    account_id: int
+    title: str
+    value: Decimal
+    status: str
+    expected_close_date: Optional[date]
+    notes: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+@router.post("", response_model=OpportunityResponse, status_code=status.HTTP_201_CREATED)
 async def create_opportunity(
     opportunity_data: OpportunityCreate,
     current_user: User = Depends(get_current_user)
 ):
-    account = db.accounts.get(opportunity_data.account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Create new opportunity"""
+    async with db.acquire() as conn:
+        account = await conn.fetchrow(
+            "SELECT id FROM accounts WHERE id = $1 AND user_id = $2",
+            opportunity_data.account_id, current_user.id
+        )
+        
+        if not account:
+            raise HTTPException(status_code=404, detail="Conta não encontrada")
+        
+        opportunity = await conn.fetchrow(
+            """
+            INSERT INTO opportunities (user_id, account_id, title, value, status, 
+                                      expected_close_date, notes)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, user_id, account_id, title, value, status,
+                      expected_close_date, notes, created_at, updated_at
+            """,
+            current_user.id, opportunity_data.account_id, opportunity_data.title,
+            opportunity_data.value, opportunity_data.status, opportunity_data.expected_close_date,
+            opportunity_data.notes
+        )
     
-    opportunity_id = str(uuid.uuid4())
-    now = datetime.utcnow()
-    
-    opportunity = {
-        "id": opportunity_id,
-        "user_id": current_user.id,
-        "account_id": opportunity_data.account_id,
-        "title": opportunity_data.title,
-        "description": opportunity_data.description,
-        "value": opportunity_data.value,
-        "status": opportunity_data.status,
-        "expected_close_date": opportunity_data.expected_close_date,
-        "created_at": now,
-        "updated_at": now
-    }
-    
-    db.opportunities[opportunity_id] = opportunity
-    
-    return Opportunity(**opportunity)
+    return OpportunityResponse(**dict(opportunity))
 
 
-@router.get("", response_model=List[Opportunity])
+@router.get("", response_model=List[OpportunityResponse])
 async def get_opportunities(current_user: User = Depends(get_current_user)):
-    user_opportunities = [
-        Opportunity(**opp)
-        for opp in db.opportunities.values()
-        if opp["user_id"] == current_user.id
-    ]
-    return user_opportunities
+    """Get all opportunities for current user"""
+    async with db.acquire() as conn:
+        opportunities = await conn.fetch(
+            """
+            SELECT id, user_id, account_id, title, value, status,
+                   expected_close_date, notes, created_at, updated_at
+            FROM opportunities
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            """,
+            current_user.id
+        )
+    
+    return [OpportunityResponse(**dict(o)) for o in opportunities]
 
 
-@router.get("/{opportunity_id}", response_model=Opportunity)
+@router.get("/{opportunity_id}", response_model=OpportunityResponse)
 async def get_opportunity(
-    opportunity_id: str,
+    opportunity_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    opportunity = db.opportunities.get(opportunity_id)
+    """Get specific opportunity"""
+    async with db.acquire() as conn:
+        opportunity = await conn.fetchrow(
+            """
+            SELECT id, user_id, account_id, title, value, status,
+                   expected_close_date, notes, created_at, updated_at
+            FROM opportunities
+            WHERE id = $1 AND user_id = $2
+            """,
+            opportunity_id, current_user.id
+        )
+    
     if not opportunity:
-        raise HTTPException(status_code=404, detail="Opportunity not found")
-    if opportunity["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return Opportunity(**opportunity)
+        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    
+    return OpportunityResponse(**dict(opportunity))
 
 
-@router.put("/{opportunity_id}", response_model=Opportunity)
+@router.put("/{opportunity_id}", response_model=OpportunityResponse)
 async def update_opportunity(
-    opportunity_id: str,
+    opportunity_id: int,
     opportunity_data: OpportunityUpdate,
     current_user: User = Depends(get_current_user)
 ):
-    opportunity = db.opportunities.get(opportunity_id)
+    """Update opportunity"""
+    update_fields = []
+    update_values = []
+    param_count = 1
+    
+    for field, value in opportunity_data.dict(exclude_unset=True).items():
+        if value is not None:
+            update_fields.append(f"{field} = ${param_count}")
+            update_values.append(value)
+            param_count += 1
+    
+    if not update_fields:
+        raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
+    
+    update_values.extend([opportunity_id, current_user.id])
+    
+    async with db.acquire() as conn:
+        opportunity = await conn.fetchrow(
+            f"""
+            UPDATE opportunities SET {', '.join(update_fields)}
+            WHERE id = ${param_count} AND user_id = ${param_count + 1}
+            RETURNING id, user_id, account_id, title, value, status,
+                      expected_close_date, notes, created_at, updated_at
+            """,
+            *update_values
+        )
+    
     if not opportunity:
-        raise HTTPException(status_code=404, detail="Opportunity not found")
-    if opportunity["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
     
-    update_data = opportunity_data.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        opportunity[field] = value
-    
-    opportunity["updated_at"] = datetime.utcnow()
-    
-    return Opportunity(**opportunity)
+    return OpportunityResponse(**dict(opportunity))
 
 
 @router.delete("/{opportunity_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_opportunity(
-    opportunity_id: str,
+    opportunity_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    opportunity = db.opportunities.get(opportunity_id)
-    if not opportunity:
-        raise HTTPException(status_code=404, detail="Opportunity not found")
-    if opportunity["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Delete opportunity"""
+    async with db.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM opportunities WHERE id = $1 AND user_id = $2",
+            opportunity_id, current_user.id
+        )
     
-    del db.opportunities[opportunity_id]
+    if result == "DELETE 0":
+        raise HTTPException(status_code=404, detail="Oportunidade não encontrada")
+    
     return None
-
-
-@router.get("/account/{account_id}", response_model=List[Opportunity])
-async def get_account_opportunities(
-    account_id: str,
-    current_user: User = Depends(get_current_user)
-):
-    account = db.accounts.get(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    opportunities = [
-        Opportunity(**opp)
-        for opp in db.opportunities.values()
-        if opp["account_id"] == account_id
-    ]
-    return opportunities

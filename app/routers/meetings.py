@@ -1,143 +1,235 @@
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
-from typing import List
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, UploadFile, File, Form
+from typing import List, Optional
 from datetime import datetime
-import uuid
-from app.schemas.meeting import MeetingCreate, Meeting, AIInsight
+from pydantic import BaseModel
 from app.schemas.user import User
 from app.dependencies import get_current_user
-from app.models.database import db
-from app.services.ai_service import ai_service
+from app.core.database import db
+from app.services.ai_meeting_service import ai_meeting_service
+from app.core.config import settings
+import logging
+import os
+import tempfile
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
 
-async def process_ai_analysis(meeting_id: str, transcription: str, account_name: str, meeting_title: str):
+class MeetingCreate(BaseModel):
+    account_id: int
+    title: str
+    meeting_date: datetime
+    transcript_text: Optional[str] = None
+
+
+class MeetingResponse(BaseModel):
+    id: int
+    user_id: int
+    account_id: Optional[int]
+    title: str
+    meeting_date: datetime
+    transcript_text: Optional[str]
+    executive_summary: Optional[str]
+    context: Optional[str]
+    pain_points: Optional[str]
+    opportunities: Optional[str]
+    suggested_solutions: Optional[str]
+    next_steps: Optional[str]
+    email_suggestion: Optional[str]
+    analysis_status: str
+    created_at: datetime
+
+
+async def process_ai_analysis_background(meeting_id: int, transcript: str):
+    """Background task to process AI analysis"""
     try:
-        analysis = await ai_service.analyze_meeting(transcription, account_name, meeting_title)
+        async with db.acquire() as conn:
+            await conn.execute(
+                "UPDATE meetings SET analysis_status = 'processing' WHERE id = $1",
+                meeting_id
+            )
         
-        insight_id = str(uuid.uuid4())
-        insight = {
-            "id": insight_id,
-            "meeting_id": meeting_id,
-            "executive_summary": analysis["executive_summary"],
-            "meeting_context": analysis["meeting_context"],
-            "pain_points": analysis["pain_points"],
-            "suggested_solutions": analysis["suggested_solutions"],
-            "next_steps": analysis["next_steps"],
-            "email_suggestion": analysis["email_suggestion"],
-            "crm_update_summary": analysis["crm_update_summary"],
-            "created_at": datetime.utcnow()
-        }
+        analysis = await ai_meeting_service.analyze_meeting(transcript)
         
-        db.ai_insights[insight_id] = insight
-        
-        meeting = db.meetings.get(meeting_id)
-        if meeting:
-            meeting["has_ai_analysis"] = True
-            
+        if analysis:
+            async with db.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE meetings SET
+                        executive_summary = $1,
+                        context = $2,
+                        pain_points = $3,
+                        opportunities = $4,
+                        suggested_solutions = $5,
+                        next_steps = $6,
+                        email_suggestion = $7,
+                        analysis_status = 'completed'
+                    WHERE id = $8
+                    """,
+                    analysis['executive_summary'],
+                    analysis['context'],
+                    analysis['pain_points'],
+                    analysis['opportunities'],
+                    analysis['suggested_solutions'],
+                    analysis['next_steps'],
+                    analysis['email_suggestion'],
+                    meeting_id
+                )
+            logger.info(f"AI analysis completed for meeting {meeting_id}")
+        else:
+            async with db.acquire() as conn:
+                await conn.execute(
+                    "UPDATE meetings SET analysis_status = 'failed' WHERE id = $1",
+                    meeting_id
+                )
+            logger.error(f"AI analysis failed for meeting {meeting_id}")
     except Exception as e:
-        print(f"Error processing AI analysis: {e}")
+        logger.error(f"Error in background AI analysis: {e}")
+        try:
+            async with db.acquire() as conn:
+                await conn.execute(
+                    "UPDATE meetings SET analysis_status = 'failed' WHERE id = $1",
+                    meeting_id
+                )
+        except:
+            pass
 
 
-@router.post("", response_model=Meeting, status_code=status.HTTP_201_CREATED)
-async def create_meeting(
-    meeting_data: MeetingCreate,
+@router.post("/analyze", response_model=MeetingResponse, status_code=status.HTTP_201_CREATED)
+async def analyze_meeting(
     background_tasks: BackgroundTasks,
+    title: str = Form(...),
+    meeting_date: str = Form(...),
+    account_id: Optional[int] = Form(None),
+    transcript_text: Optional[str] = Form(None),
+    audio_file: Optional[UploadFile] = File(None),
     current_user: User = Depends(get_current_user)
 ):
-    account = db.accounts.get(meeting_data.account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Create meeting with AI analysis - accepts audio file or text transcript"""
     
-    meeting_id = str(uuid.uuid4())
+    if not transcript_text and not audio_file:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Forneça um arquivo de áudio ou transcrição de texto"
+        )
     
-    meeting = {
-        "id": meeting_id,
-        "user_id": current_user.id,
-        "account_id": meeting_data.account_id,
-        "title": meeting_data.title,
-        "meeting_date": meeting_data.meeting_date,
-        "transcription": meeting_data.transcription,
-        "participants": meeting_data.participants,
-        "created_at": datetime.utcnow(),
-        "has_ai_analysis": False
-    }
+    if audio_file:
+        if audio_file.size and audio_file.size > settings.MAX_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Arquivo muito grande. Tamanho máximo: {settings.MAX_UPLOAD_SIZE / (1024*1024)}MB"
+            )
+        
+        file_ext = os.path.splitext(audio_file.filename)[1].lower()
+        if file_ext not in settings.ALLOWED_AUDIO_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Formato de áudio não suportado. Formatos aceitos: {', '.join(settings.ALLOWED_AUDIO_EXTENSIONS)}"
+            )
     
-    db.meetings[meeting_id] = meeting
+    transcript = transcript_text
     
-    background_tasks.add_task(
-        process_ai_analysis,
-        meeting_id,
-        meeting_data.transcription,
-        account["name"],
-        meeting_data.title
-    )
+    if audio_file and not transcript:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(audio_file.filename)[1]) as tmp_file:
+            content = await audio_file.read()
+            tmp_file.write(content)
+            tmp_file_path = tmp_file.name
+        
+        try:
+            transcript = await ai_meeting_service.transcribe_audio(tmp_file_path)
+            if not transcript:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Erro ao transcrever áudio"
+                )
+        finally:
+            try:
+                os.unlink(tmp_file_path)
+            except:
+                pass
     
-    return Meeting(**meeting)
+    try:
+        meeting_date_dt = datetime.fromisoformat(meeting_date.replace('Z', '+00:00'))
+    except:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Formato de data inválido"
+        )
+    
+    async with db.acquire() as conn:
+        meeting = await conn.fetchrow(
+            """
+            INSERT INTO meetings (user_id, account_id, title, meeting_date, transcript_text, analysis_status)
+            VALUES ($1, $2, $3, $4, $5, 'pending')
+            RETURNING id, user_id, account_id, title, meeting_date, transcript_text, 
+                      executive_summary, context, pain_points, opportunities, 
+                      suggested_solutions, next_steps, email_suggestion, analysis_status, created_at
+            """,
+            current_user.id, account_id, title, meeting_date_dt, transcript
+        )
+    
+    background_tasks.add_task(process_ai_analysis_background, meeting['id'], transcript)
+    
+    return MeetingResponse(**dict(meeting))
 
 
-@router.get("", response_model=List[Meeting])
+@router.get("", response_model=List[MeetingResponse])
 async def get_meetings(current_user: User = Depends(get_current_user)):
-    user_meetings = [
-        Meeting(**meeting)
-        for meeting in db.meetings.values()
-        if meeting["user_id"] == current_user.id
-    ]
-    return sorted(user_meetings, key=lambda x: x.meeting_date, reverse=True)
+    """Get all meetings for current user"""
+    async with db.acquire() as conn:
+        meetings = await conn.fetch(
+            """
+            SELECT id, user_id, account_id, title, meeting_date, transcript_text,
+                   executive_summary, context, pain_points, opportunities,
+                   suggested_solutions, next_steps, email_suggestion, analysis_status, created_at
+            FROM meetings
+            WHERE user_id = $1
+            ORDER BY meeting_date DESC
+            """,
+            current_user.id
+        )
+    
+    return [MeetingResponse(**dict(m)) for m in meetings]
 
 
-@router.get("/{meeting_id}", response_model=Meeting)
+@router.get("/{meeting_id}", response_model=MeetingResponse)
 async def get_meeting(
-    meeting_id: str,
+    meeting_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    meeting = db.meetings.get(meeting_id)
+    """Get specific meeting"""
+    async with db.acquire() as conn:
+        meeting = await conn.fetchrow(
+            """
+            SELECT id, user_id, account_id, title, meeting_date, transcript_text,
+                   executive_summary, context, pain_points, opportunities,
+                   suggested_solutions, next_steps, email_suggestion, analysis_status, created_at
+            FROM meetings
+            WHERE id = $1 AND user_id = $2
+            """,
+            meeting_id, current_user.id
+        )
+    
     if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
-    if meeting["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return Meeting(**meeting)
+        raise HTTPException(status_code=404, detail="Reunião não encontrada")
+    
+    return MeetingResponse(**dict(meeting))
 
 
-@router.get("/{meeting_id}/insights", response_model=AIInsight)
-async def get_meeting_insights(
-    meeting_id: str,
+@router.delete("/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_meeting(
+    meeting_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    meeting = db.meetings.get(meeting_id)
-    if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found")
-    if meeting["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Delete meeting"""
+    async with db.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM meetings WHERE id = $1 AND user_id = $2",
+            meeting_id, current_user.id
+        )
     
-    insight = None
-    for ins in db.ai_insights.values():
-        if ins["meeting_id"] == meeting_id:
-            insight = ins
-            break
+    if result == "DELETE 0":
+        raise HTTPException(status_code=404, detail="Reunião não encontrada")
     
-    if not insight:
-        raise HTTPException(status_code=404, detail="AI insights not yet available")
-    
-    return AIInsight(**insight)
-
-
-@router.get("/account/{account_id}", response_model=List[Meeting])
-async def get_account_meetings(
-    account_id: str,
-    current_user: User = Depends(get_current_user)
-):
-    account = db.accounts.get(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    meetings = [
-        Meeting(**meeting)
-        for meeting in db.meetings.values()
-        if meeting["account_id"] == account_id
-    ]
-    return sorted(meetings, key=lambda x: x.meeting_date, reverse=True)
+    return None

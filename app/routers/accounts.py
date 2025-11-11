@@ -1,151 +1,171 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List
+from typing import List, Optional
 from datetime import datetime
-import uuid
-from app.schemas.account import AccountCreate, Account, AccountUpdate, ContactCreate, Contact
+from pydantic import BaseModel
+from decimal import Decimal
 from app.schemas.user import User
 from app.dependencies import get_current_user
-from app.models.database import db
+from app.core.database import db
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
-@router.post("", response_model=Account, status_code=status.HTTP_201_CREATED)
+class AccountCreate(BaseModel):
+    name: str
+    industry: Optional[str] = None
+    revenue: Optional[Decimal] = None
+    lifecycle_stage: str
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class AccountUpdate(BaseModel):
+    name: Optional[str] = None
+    industry: Optional[str] = None
+    revenue: Optional[Decimal] = None
+    lifecycle_stage: Optional[str] = None
+    contact_name: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_phone: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class AccountResponse(BaseModel):
+    id: int
+    user_id: int
+    name: str
+    industry: Optional[str]
+    revenue: Optional[Decimal]
+    lifecycle_stage: str
+    contact_name: Optional[str]
+    contact_email: Optional[str]
+    contact_phone: Optional[str]
+    notes: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+@router.post("", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
 async def create_account(
     account_data: AccountCreate,
     current_user: User = Depends(get_current_user)
 ):
-    account_id = str(uuid.uuid4())
-    now = datetime.utcnow()
+    """Create new account"""
+    async with db.acquire() as conn:
+        account = await conn.fetchrow(
+            """
+            INSERT INTO accounts (user_id, name, industry, revenue, lifecycle_stage, 
+                                 contact_name, contact_email, contact_phone, notes)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            RETURNING id, user_id, name, industry, revenue, lifecycle_stage,
+                      contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            """,
+            current_user.id, account_data.name, account_data.industry, account_data.revenue,
+            account_data.lifecycle_stage, account_data.contact_name, account_data.contact_email,
+            account_data.contact_phone, account_data.notes
+        )
     
-    account = {
-        "id": account_id,
-        "user_id": current_user.id,
-        "name": account_data.name,
-        "industry": account_data.industry,
-        "description": account_data.description,
-        "kam_stage": account_data.kam_stage,
-        "created_at": now,
-        "updated_at": now
-    }
-    
-    db.accounts[account_id] = account
-    
-    return Account(**account)
+    return AccountResponse(**dict(account))
 
 
-@router.get("", response_model=List[Account])
+@router.get("", response_model=List[AccountResponse])
 async def get_accounts(current_user: User = Depends(get_current_user)):
-    user_accounts = [
-        Account(**account) 
-        for account in db.accounts.values() 
-        if account["user_id"] == current_user.id
-    ]
-    return user_accounts
+    """Get all accounts for current user"""
+    async with db.acquire() as conn:
+        accounts = await conn.fetch(
+            """
+            SELECT id, user_id, name, industry, revenue, lifecycle_stage,
+                   contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            FROM accounts
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            """,
+            current_user.id
+        )
+    
+    return [AccountResponse(**dict(a)) for a in accounts]
 
 
-@router.get("/{account_id}", response_model=Account)
+@router.get("/{account_id}", response_model=AccountResponse)
 async def get_account(
-    account_id: str,
+    account_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    account = db.accounts.get(account_id)
+    """Get specific account"""
+    async with db.acquire() as conn:
+        account = await conn.fetchrow(
+            """
+            SELECT id, user_id, name, industry, revenue, lifecycle_stage,
+                   contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            FROM accounts
+            WHERE id = $1 AND user_id = $2
+            """,
+            account_id, current_user.id
+        )
+    
     if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    return Account(**account)
+        raise HTTPException(status_code=404, detail="Conta não encontrada")
+    
+    return AccountResponse(**dict(account))
 
 
-@router.put("/{account_id}", response_model=Account)
+@router.put("/{account_id}", response_model=AccountResponse)
 async def update_account(
-    account_id: str,
+    account_id: int,
     account_data: AccountUpdate,
     current_user: User = Depends(get_current_user)
 ):
-    account = db.accounts.get(account_id)
+    """Update account"""
+    update_fields = []
+    update_values = []
+    param_count = 1
+    
+    for field, value in account_data.dict(exclude_unset=True).items():
+        if value is not None:
+            update_fields.append(f"{field} = ${param_count}")
+            update_values.append(value)
+            param_count += 1
+    
+    if not update_fields:
+        raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
+    
+    update_values.extend([account_id, current_user.id])
+    
+    async with db.acquire() as conn:
+        account = await conn.fetchrow(
+            f"""
+            UPDATE accounts SET {', '.join(update_fields)}
+            WHERE id = ${param_count} AND user_id = ${param_count + 1}
+            RETURNING id, user_id, name, industry, revenue, lifecycle_stage,
+                      contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            """,
+            *update_values
+        )
+    
     if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+        raise HTTPException(status_code=404, detail="Conta não encontrada")
     
-    update_data = account_data.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        account[field] = value
-    
-    account["updated_at"] = datetime.utcnow()
-    
-    return Account(**account)
+    return AccountResponse(**dict(account))
 
 
 @router.delete("/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_account(
-    account_id: str,
+    account_id: int,
     current_user: User = Depends(get_current_user)
 ):
-    account = db.accounts.get(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    """Delete account"""
+    async with db.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM accounts WHERE id = $1 AND user_id = $2",
+            account_id, current_user.id
+        )
     
-    del db.accounts[account_id]
-    
-    contacts_to_delete = [
-        contact_id for contact_id, contact in db.contacts.items()
-        if contact["account_id"] == account_id
-    ]
-    for contact_id in contacts_to_delete:
-        del db.contacts[contact_id]
+    if result == "DELETE 0":
+        raise HTTPException(status_code=404, detail="Conta não encontrada")
     
     return None
-
-
-@router.post("/{account_id}/contacts", response_model=Contact, status_code=status.HTTP_201_CREATED)
-async def create_contact(
-    account_id: str,
-    contact_data: ContactCreate,
-    current_user: User = Depends(get_current_user)
-):
-    account = db.accounts.get(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    contact_id = str(uuid.uuid4())
-    
-    contact = {
-        "id": contact_id,
-        "user_id": current_user.id,
-        "account_id": account_id,
-        "name": contact_data.name,
-        "role": contact_data.role,
-        "email": contact_data.email,
-        "phone": contact_data.phone,
-        "is_key_stakeholder": contact_data.is_key_stakeholder,
-        "created_at": datetime.utcnow()
-    }
-    
-    db.contacts[contact_id] = contact
-    
-    return Contact(**contact)
-
-
-@router.get("/{account_id}/contacts", response_model=List[Contact])
-async def get_account_contacts(
-    account_id: str,
-    current_user: User = Depends(get_current_user)
-):
-    account = db.accounts.get(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    if account["user_id"] != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized")
-    
-    contacts = [
-        Contact(**contact)
-        for contact in db.contacts.values()
-        if contact["account_id"] == account_id
-    ]
-    return contacts
