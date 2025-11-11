@@ -40,16 +40,25 @@ app.include_router(opportunities.router)
 @app.get("/healthz")
 async def healthz():
     """Health check with database connectivity test"""
+    from app.core.config import settings
+    from app.services.ai_meeting_service import ai_meeting_service
+    
     try:
         async with db.acquire() as conn:
             await conn.fetchval("SELECT 1")
             table_exists = await conn.fetchval(
                 "SELECT to_regclass('public.users') IS NOT NULL"
             )
+        
+        ai_enabled = ai_meeting_service.client is not None
+        ai_key_configured = bool(settings.OPENAI_API_KEY)
+        
         return {
             "status": "ok",
             "database": "connected",
-            "migrations": "applied" if table_exists else "pending"
+            "migrations": "applied" if table_exists else "pending",
+            "ai_enabled": ai_enabled,
+            "ai_key_configured": ai_key_configured
         }
     except Exception as e:
         logger.error(f"Health check failed: {e}")

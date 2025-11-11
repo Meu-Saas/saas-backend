@@ -12,7 +12,13 @@ class AIMeetingService:
     def __init__(self):
         self.client = None
         if settings.OPENAI_API_KEY:
-            self.client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            try:
+                self.client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+                logger.info("OpenAI client initialized successfully")
+            except Exception as e:
+                logger.error(f"Failed to initialize OpenAI client: {e}")
+        else:
+            logger.warning("OPENAI_API_KEY not configured")
     
     async def transcribe_audio(self, audio_file_path: str) -> Optional[str]:
         """Transcribe audio file using Whisper API"""
@@ -74,7 +80,9 @@ Seja específico, objetivo e focado em ações práticas."""
             analysis = json.loads(response.choices[0].message.content)
             return analysis
         except Exception as e:
-            logger.error(f"Error analyzing meeting: {e}")
+            logger.error(f"Error analyzing meeting: {type(e).__name__}: {str(e)}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
             return self._get_mock_analysis()
     
     def _get_mock_analysis(self) -> dict:
