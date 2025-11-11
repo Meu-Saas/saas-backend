@@ -2,10 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel
-from decimal import Decimal
 from app.schemas.user import User
+from app.schemas.account import AccountCreate, AccountUpdate
 from app.dependencies import get_current_user
 from app.core.database import db
+from app.models.database import KAMStage
 import logging
 
 logger = logging.getLogger(__name__)
@@ -13,41 +14,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
-class AccountCreate(BaseModel):
-    name: str
-    industry: Optional[str] = None
-    revenue: Optional[Decimal] = None
-    lifecycle_stage: str
-    contact_name: Optional[str] = None
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    notes: Optional[str] = None
-
-
-class AccountUpdate(BaseModel):
-    name: Optional[str] = None
-    industry: Optional[str] = None
-    revenue: Optional[Decimal] = None
-    lifecycle_stage: Optional[str] = None
-    contact_name: Optional[str] = None
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    notes: Optional[str] = None
-
-
 class AccountResponse(BaseModel):
     id: int
     user_id: int
     name: str
     industry: Optional[str]
-    revenue: Optional[Decimal]
-    lifecycle_stage: str
-    contact_name: Optional[str]
-    contact_email: Optional[str]
-    contact_phone: Optional[str]
-    notes: Optional[str]
+    description: Optional[str]
+    kam_stage: str
     created_at: datetime
     updated_at: datetime
+    
+    class Config:
+        from_attributes = True
 
 
 @router.post("", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
@@ -59,15 +37,12 @@ async def create_account(
     async with db.acquire() as conn:
         account = await conn.fetchrow(
             """
-            INSERT INTO accounts (user_id, name, industry, revenue, lifecycle_stage, 
-                                 contact_name, contact_email, contact_phone, notes)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            RETURNING id, user_id, name, industry, revenue, lifecycle_stage,
-                      contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            INSERT INTO accounts (user_id, name, industry, description, kam_stage)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, user_id, name, industry, description, kam_stage, created_at, updated_at
             """,
-            current_user.id, account_data.name, account_data.industry, account_data.revenue,
-            account_data.lifecycle_stage, account_data.contact_name, account_data.contact_email,
-            account_data.contact_phone, account_data.notes
+            current_user.id, account_data.name, account_data.industry, 
+            account_data.description, account_data.kam_stage.value
         )
     
     return AccountResponse(**dict(account))
@@ -79,8 +54,7 @@ async def get_accounts(current_user: User = Depends(get_current_user)):
     async with db.acquire() as conn:
         accounts = await conn.fetch(
             """
-            SELECT id, user_id, name, industry, revenue, lifecycle_stage,
-                   contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            SELECT id, user_id, name, industry, description, kam_stage, created_at, updated_at
             FROM accounts
             WHERE user_id = $1
             ORDER BY created_at DESC
@@ -100,8 +74,7 @@ async def get_account(
     async with db.acquire() as conn:
         account = await conn.fetchrow(
             """
-            SELECT id, user_id, name, industry, revenue, lifecycle_stage,
-                   contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            SELECT id, user_id, name, industry, description, kam_stage, created_at, updated_at
             FROM accounts
             WHERE id = $1 AND user_id = $2
             """,
@@ -127,6 +100,8 @@ async def update_account(
     
     for field, value in account_data.dict(exclude_unset=True).items():
         if value is not None:
+            if field == "kam_stage" and isinstance(value, KAMStage):
+                value = value.value
             update_fields.append(f"{field} = ${param_count}")
             update_values.append(value)
             param_count += 1
@@ -141,8 +116,7 @@ async def update_account(
             f"""
             UPDATE accounts SET {', '.join(update_fields)}
             WHERE id = ${param_count} AND user_id = ${param_count + 1}
-            RETURNING id, user_id, name, industry, revenue, lifecycle_stage,
-                      contact_name, contact_email, contact_phone, notes, created_at, updated_at
+            RETURNING id, user_id, name, industry, description, kam_stage, created_at, updated_at
             """,
             *update_values
         )
