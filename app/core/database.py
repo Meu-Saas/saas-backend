@@ -43,7 +43,10 @@ class Database:
         
         try:
             async with self.pool.acquire() as conn:
-                with open("migrations/001_initial_schema.sql", "r") as f:
+                from pathlib import Path
+                migrations_file = Path(__file__).parent.parent.parent / "migrations" / "001_initial_schema.sql"
+                
+                with open(migrations_file, "r") as f:
                     migration_sql = f.read()
                 
                 await conn.execute(migration_sql)

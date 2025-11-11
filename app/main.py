@@ -39,7 +39,25 @@ app.include_router(opportunities.router)
 
 @app.get("/healthz")
 async def healthz():
-    return {"status": "ok"}
+    """Health check with database connectivity test"""
+    try:
+        async with db.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+            table_exists = await conn.fetchval(
+                "SELECT to_regclass('public.users') IS NOT NULL"
+            )
+        return {
+            "status": "ok",
+            "database": "connected",
+            "migrations": "applied" if table_exists else "pending"
+        }
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return {
+            "status": "degraded",
+            "database": "disconnected",
+            "error": str(e)
+        }
 
 @app.get("/")
 async def root():

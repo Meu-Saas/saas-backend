@@ -60,31 +60,23 @@ class AuthServiceDB:
             return None
     
     async def register_user(self, email: str, password: str, full_name: str) -> Optional[dict]:
-        """Register a new user"""
-        try:
-            async with db.acquire() as conn:
-                existing_user = await conn.fetchrow(
-                    "SELECT id FROM users WHERE email = $1",
-                    email
-                )
-                
-                if existing_user:
-                    return None
-                
-                password_hash = self.get_password_hash(password)
-                user = await conn.fetchrow(
-                    """
-                    INSERT INTO users (email, password_hash, full_name)
-                    VALUES ($1, $2, $3)
-                    RETURNING id, email, full_name, created_at
-                    """,
-                    email, password_hash, full_name
-                )
-                
-                return dict(user)
-        except Exception as e:
-            logger.error(f"Error registering user: {e}")
-            return None
+        """Register a new user - returns None only for duplicate email, raises exception for other errors"""
+        async with db.acquire() as conn:
+            password_hash = self.get_password_hash(password)
+            user = await conn.fetchrow(
+                """
+                INSERT INTO users (email, password_hash, full_name)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (email) DO NOTHING
+                RETURNING id, email, full_name, created_at
+                """,
+                email, password_hash, full_name
+            )
+            
+            if not user:
+                return None
+            
+            return dict(user)
     
     async def authenticate_user(self, email: str, password: str) -> Optional[dict]:
         """Authenticate user with email and password"""
