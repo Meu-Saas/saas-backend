@@ -17,12 +17,21 @@ class Database:
             return
         
         try:
-            self.pool = await asyncpg.create_pool(
-                settings.DATABASE_URL,
-                min_size=settings.DATABASE_POOL_MIN_SIZE,
-                max_size=settings.DATABASE_POOL_MAX_SIZE,
-                command_timeout=60
-            )
+            is_internal = "railway.internal" in settings.DATABASE_URL
+            logger.info(f"Connecting to database (internal={is_internal})")
+            
+            pool_kwargs = {
+                "dsn": settings.DATABASE_URL,
+                "min_size": settings.DATABASE_POOL_MIN_SIZE,
+                "max_size": settings.DATABASE_POOL_MAX_SIZE,
+                "command_timeout": 60
+            }
+            
+            if not is_internal:
+                pool_kwargs["ssl"] = "require"
+                logger.info("Using SSL for external database connection")
+            
+            self.pool = await asyncpg.create_pool(**pool_kwargs)
             logger.info("Database connection pool created successfully")
             
             await self.run_migrations()
