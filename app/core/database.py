@@ -46,30 +46,65 @@ class Database:
             logger.info("Database connection pool closed")
     
     async def run_migrations(self):
-        """Run database migrations"""
+        """Run database migrations with tracking"""
         if not self.pool:
             return
         
         try:
             async with self.pool.acquire() as conn:
                 from pathlib import Path
-                migrations_dir = Path(__file__).parent.parent.parent / "migrations"
                 
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        filename TEXT PRIMARY KEY,
+                        applied_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                
+                migrations_dir = Path(__file__).parent.parent.parent / "migrations"
                 migration_files = sorted(migrations_dir.glob("*.sql"))
                 
                 if not migration_files:
                     logger.warning("No migration files found")
                     return
                 
-                for migration_file in migration_files:
-                    logger.info(f"Running migration: {migration_file.name}")
-                    with open(migration_file, "r") as f:
-                        migration_sql = f.read()
-                    
-                    await conn.execute(migration_sql)
-                    logger.info(f"Migration {migration_file.name} completed successfully")
+                applied = await conn.fetch("SELECT filename FROM schema_migrations")
+                applied_filenames = {row['filename'] for row in applied}
                 
-                logger.info(f"All {len(migration_files)} migrations completed successfully")
+                for migration_file in migration_files:
+                    filename = migration_file.name
+                    
+                    if filename in applied_filenames:
+                        logger.info(f"Migration {filename} already applied, skipping")
+                        continue
+                    
+                    if filename == "001_initial_schema.sql":
+                        table_exists = await conn.fetchval(
+                            "SELECT to_regclass('public.users') IS NOT NULL"
+                        )
+                        if table_exists:
+                            logger.info(f"Core tables exist, marking {filename} as applied without executing")
+                            await conn.execute(
+                                "INSERT INTO schema_migrations (filename) VALUES ($1)",
+                                filename
+                            )
+                            continue
+                    
+                    logger.info(f"Applying migration: {filename}")
+                    
+                    async with conn.transaction():
+                        with open(migration_file, "r") as f:
+                            migration_sql = f.read()
+                        
+                        await conn.execute(migration_sql)
+                        await conn.execute(
+                            "INSERT INTO schema_migrations (filename) VALUES ($1)",
+                            filename
+                        )
+                    
+                    logger.info(f"Migration {filename} applied successfully")
+                
+                logger.info("All migrations completed successfully")
         except Exception as e:
             logger.error(f"Failed to run migrations: {e}")
             raise
