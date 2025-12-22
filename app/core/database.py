@@ -120,7 +120,15 @@ class Database:
 
 db = Database()
 
+
 async def get_db_connection():
     """Dependency to get database connection"""
     async with db.acquire() as conn:
         yield conn
+
+
+async def get_pool() -> asyncpg.Pool:
+    """Get the database connection pool"""
+    if not db.pool:
+        raise RuntimeError("Database pool not initialized")
+    return db.pool

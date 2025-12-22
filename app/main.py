@@ -1,36 +1,51 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from app.routers import auth, accounts, meetings, opportunities
 from app.core.database import db
+from app.core.config import settings
+from app.core.middleware import RequestIdMiddleware, RateLimitMiddleware
+from app.api.v1 import router as v1_router
+from app.routers import auth, accounts, meetings, opportunities
 import logging
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.DEBUG if settings.DEBUG else logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting up KAM CRM API...")
+    logger.info(f"Starting up {settings.APP_NAME} v{settings.APP_VERSION}...")
+    logger.info(f"Environment: {settings.ENVIRONMENT}")
     await db.connect()
     yield
-    logger.info("Shutting down KAM CRM API...")
+    logger.info(f"Shutting down {settings.APP_NAME}...")
     await db.disconnect()
 
+
 app = FastAPI(
-    title="KAM CRM API",
-    description="Key Account Management CRM with AI-powered meeting insights",
-    version="1.0.0",
-    lifespan=lifespan
+    title=settings.APP_NAME,
+    description="Key Account Management CRM with AI-powered meeting insights - Multi-tenant SaaS",
+    version=settings.APP_VERSION,
+    lifespan=lifespan,
+    docs_url="/docs" if settings.DEBUG or settings.ENVIRONMENT != "production" else None,
+    redoc_url="/redoc" if settings.DEBUG or settings.ENVIRONMENT != "production" else None
 )
 
-# Disable CORS. Do not remove this for full-stack development.
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(RateLimitMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],  # Allows all methods
-    allow_headers=["*"],  # Allows all headers
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
 )
+
+app.include_router(v1_router)
 
 app.include_router(auth.router)
 app.include_router(accounts.router)
@@ -71,7 +86,24 @@ async def healthz():
 @app.get("/")
 async def root():
     return {
-        "message": "KAM CRM API",
-        "version": "1.0.0",
+        "message": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "environment": settings.ENVIRONMENT,
         "docs": "/docs"
     }
+
+
+@app.get("/livez")
+async def livez():
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+async def readyz():
+    try:
+        async with db.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+        return {"status": "ok", "database": "connected"}
+    except Exception as e:
+        logger.error(f"Readiness check failed: {e}")
+        return {"status": "not_ready", "database": "disconnected"}

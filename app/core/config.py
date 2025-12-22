@@ -1,32 +1,67 @@
 from pydantic_settings import BaseSettings
-from typing import Optional
+from typing import Optional, List
+from functools import lru_cache
 
 
 class Settings(BaseSettings):
+    # Application
+    APP_NAME: str = "KAM CRM API"
+    APP_VERSION: str = "2.0.0"
+    DEBUG: bool = False
+    ENVIRONMENT: str = "development"
+    
+    # Security
     SECRET_KEY: str = "your-secret-key-change-in-production"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     RESET_TOKEN_EXPIRE_MINUTES: int = 15
     
+    # Database
     DATABASE_URL: str = ""
     DATABASE_POOL_MIN_SIZE: int = 2
-    DATABASE_POOL_MAX_SIZE: int = 5
+    DATABASE_POOL_MAX_SIZE: int = 10
     
+    # CORS - Environment specific origins
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
+    
+    # OpenAI
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o-mini"
     WHISPER_MODEL: str = "whisper-1"
     
+    # Email (Resend)
     EMAIL_SENDER_ADDRESS: str = ""
     EMAIL_SENDER_KEY: str = ""
     EMAIL_SENDER_NAME: str = "KAM CRM"
     
-    FRONTEND_URL: str = "https://saas-development-guide-kki1omz4.devinapps.com"
+    # Frontend
+    FRONTEND_URL: str = "http://localhost:5173"
     
-    MAX_UPLOAD_SIZE: int = 5 * 1024 * 1024  # 5 MB
-    ALLOWED_AUDIO_EXTENSIONS: list = [".mp3", ".wav", ".m4a", ".ogg"]
+    # File Upload
+    MAX_UPLOAD_SIZE: int = 10 * 1024 * 1024  # 10 MB
+    ALLOWED_AUDIO_EXTENSIONS: List[str] = [".mp3", ".wav", ".m4a", ".ogg"]
+    
+    # Rate Limiting
+    RATE_LIMIT_PER_MINUTE: int = 60
+    AUTH_RATE_LIMIT_PER_MINUTE: int = 10
+    
+    # AWS (future)
+    AWS_REGION: str = "us-east-1"
+    AWS_S3_BUCKET: Optional[str] = None
+    
+    @property
+    def cors_origins_list(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
     
     class Config:
         env_file = ".env"
+        case_sensitive = True
 
 
-settings = Settings()
+@lru_cache()
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

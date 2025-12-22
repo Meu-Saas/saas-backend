@@ -1,0 +1,219 @@
+from datetime import datetime, timedelta
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+from jose import jwt
+from passlib.context import CryptContext
+import asyncpg
+
+from ...core.config import settings
+from ...core.database import get_pool
+from ...schemas.user import (
+    User, UserCreate, UserRegister, UserLogin, Token, 
+    UserWithOrg, ForgotPasswordRequest, ResetPasswordRequest
+)
+from ...repositories import UserRepository, OrganizationRepository
+from .deps import get_current_active_user, get_db_pool
+
+router = APIRouter()
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return pwd_context.verify(plain_password, hashed_password)
+
+
+def get_password_hash(password: str) -> str:
+    return pwd_context.hash(password)
+
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    return encoded_jwt
+
+
+@router.post("/login", response_model=Token)
+async def login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    user_repo = UserRepository(pool)
+    user = await user_repo.get_by_email(form_data.username)
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    if not verify_password(form_data.password, user["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    if not user.get("is_active", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is disabled"
+        )
+    
+    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = create_access_token(
+        data={
+            "sub": user["id"],
+            "email": user["email"],
+            "org_id": user["org_id"],
+            "role": user["role"]
+        },
+        expires_delta=access_token_expires
+    )
+    
+    return Token(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    )
+
+
+@router.post("/register", response_model=User)
+async def register(
+    user_data: UserRegister,
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    org_repo = OrganizationRepository(pool)
+    user_repo = UserRepository(pool)
+    
+    org = await org_repo.get_by_slug(user_data.org_slug)
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Organization not found"
+        )
+    
+    if not org.get("is_active", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization is not active"
+        )
+    
+    existing_user = await user_repo.get_by_email(user_data.email)
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered"
+        )
+    
+    password_hash = get_password_hash(user_data.password)
+    
+    user = await user_repo.create(
+        email=user_data.email,
+        password_hash=password_hash,
+        full_name=user_data.full_name,
+        org_id=org["id"],
+        role="kam"
+    )
+    
+    return User(
+        id=user["id"],
+        email=user["email"],
+        full_name=user["full_name"],
+        org_id=user["org_id"],
+        role=user["role"],
+        is_active=user["is_active"],
+        created_at=user.get("created_at"),
+        updated_at=user.get("updated_at")
+    )
+
+
+@router.get("/me", response_model=UserWithOrg)
+async def get_current_user_info(
+    current_user: User = Depends(get_current_active_user),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    user_repo = UserRepository(pool)
+    user = await user_repo.get_with_org(current_user.id)
+    
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found"
+        )
+    
+    return UserWithOrg(
+        id=user["id"],
+        email=user["email"],
+        full_name=user["full_name"],
+        org_id=user["org_id"],
+        role=user["role"],
+        is_active=user["is_active"],
+        avatar_url=user.get("avatar_url"),
+        phone=user.get("phone"),
+        created_at=user.get("created_at"),
+        updated_at=user.get("updated_at"),
+        org_name=user.get("org_name"),
+        org_slug=user.get("org_slug")
+    )
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    user_repo = UserRepository(pool)
+    user = await user_repo.get_by_email(request.email)
+    
+    return {"message": "If the email exists, a reset link will be sent"}
+
+
+@router.post("/reset-password")
+async def reset_password(
+    request: ResetPasswordRequest,
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    try:
+        payload = jwt.decode(
+            request.token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM]
+        )
+        user_id = payload.get("sub")
+        token_type = payload.get("type")
+        
+        if token_type != "reset":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid token type"
+            )
+        
+        user_repo = UserRepository(pool)
+        password_hash = get_password_hash(request.new_password)
+        
+        success = await user_repo.update_password(user_id, password_hash)
+        
+        if not success:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
+        return {"message": "Password reset successfully"}
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token has expired"
+        )
+    except jwt.JWTError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid token"
+        )
