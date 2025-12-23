@@ -55,9 +55,10 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> List[str]:
         """Get list of allowed CORS origins, always including required deployment domains."""
         origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
-        # Always include the devinapps.com frontend domain for deployment
+        # Always include the devinapps.com frontend domains for deployment
         required_origins = [
             "https://saas-development-guide-kki1omz4.devinapps.com",
+            "https://project-history-app-a5gvymkw.devinapps.com",
         ]
         for required in required_origins:
             if required not in origins:
