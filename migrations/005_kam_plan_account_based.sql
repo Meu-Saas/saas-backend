@@ -14,7 +14,15 @@ ALTER TABLE kam_pillars ADD COLUMN IF NOT EXISTS kam_analysis TEXT;
 ALTER TABLE kam_pillars ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
 
 -- Remove unique constraint on org_id, name if it exists (allow same pillar name per account)
-ALTER TABLE kam_pillars DROP CONSTRAINT IF EXISTS kam_pillars_org_id_name_key;
+-- Use DO block to safely handle case where constraint doesn't exist
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.table_constraints 
+               WHERE constraint_name = 'kam_pillars_org_id_name_key' 
+               AND table_name = 'kam_pillars') THEN
+        ALTER TABLE kam_pillars DROP CONSTRAINT kam_pillars_org_id_name_key;
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_kam_pillars_account_id ON kam_pillars(account_id);
 
