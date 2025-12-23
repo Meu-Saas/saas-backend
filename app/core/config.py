@@ -22,8 +22,9 @@ class Settings(BaseSettings):
     DATABASE_POOL_MIN_SIZE: int = 2
     DATABASE_POOL_MAX_SIZE: int = 10
     
-    # CORS - Environment specific origins
-    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
+    # CORS - Environment specific origins (comma-separated list)
+    # Include localhost for development and common deployment domains
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173,https://saas-development-guide-kki1omz4.devinapps.com"
     
     # OpenAI
     OPENAI_API_KEY: Optional[str] = None
