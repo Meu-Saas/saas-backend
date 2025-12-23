@@ -7,6 +7,7 @@ from .activities import router as activities_router
 from .admin import router as admin_router
 from .dashboard import router as dashboard_router
 from .kam_plan import router as kam_plan_router
+from .prioritization import router as prioritization_router
 
 router = APIRouter(prefix="/api/v1")
 
@@ -18,5 +19,6 @@ router.include_router(opportunities_router, prefix="/opportunities", tags=["Oppo
 router.include_router(activities_router, prefix="/activities", tags=["Activities"])
 router.include_router(admin_router, prefix="/admin", tags=["Administration"])
 router.include_router(kam_plan_router, prefix="/kam-plan", tags=["KAM Plan"])
+router.include_router(prioritization_router, prefix="/prioritization", tags=["Prioritization"])
 
 __all__ = ["router"]
