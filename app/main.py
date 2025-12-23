@@ -34,8 +34,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DEBUG or settings.ENVIRONMENT != "production" else None
 )
 
-app.add_middleware(RequestIdMiddleware)
-app.add_middleware(RateLimitMiddleware)
+# CORS middleware must be added LAST so it's executed FIRST
+# This ensures preflight OPTIONS requests are handled correctly
+logger.info(f"Configuring CORS with origins: {settings.cors_origins_list}")
 
 app.add_middleware(
     CORSMiddleware,
@@ -44,6 +45,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestIdMiddleware)
 
 app.include_router(v1_router)
 
@@ -96,6 +100,15 @@ async def root():
 @app.get("/livez")
 async def livez():
     return {"status": "ok"}
+
+
+@app.get("/debug/cors")
+async def debug_cors():
+    """Debug endpoint to check CORS configuration"""
+    return {
+        "cors_origins": settings.cors_origins_list,
+        "cors_origins_env": settings.CORS_ORIGINS,
+    }
 
 
 @app.get("/readyz")
