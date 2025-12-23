@@ -92,17 +92,22 @@ async def register(
     user_repo = UserRepository(pool)
     
     org = await org_repo.get_by_slug(user_data.org_slug)
-    if not org:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Organization not found"
-        )
     
-    if not org.get("is_active", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Organization is not active"
+    if org:
+        # Organization exists - user is joining an existing org
+        if not org.get("is_active", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is not active"
+            )
+        user_role = "kam"  # Regular user joining existing org
+    else:
+        # Organization doesn't exist - create new org and user becomes admin
+        org = await org_repo.create(
+            name=user_data.org_slug.replace("-", " ").title(),
+            slug=user_data.org_slug
         )
+        user_role = "admin"  # First user of new org is admin
     
     existing_user = await user_repo.get_by_email(user_data.email)
     if existing_user:
@@ -118,7 +123,7 @@ async def register(
         password_hash=password_hash,
         full_name=user_data.full_name,
         org_id=org["id"],
-        role="kam"
+        role=user_role
     )
     
     return User(
