@@ -53,7 +53,16 @@ class Settings(BaseSettings):
     
     @property
     def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        """Get list of allowed CORS origins, always including required deployment domains."""
+        origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        # Always include the devinapps.com frontend domain for deployment
+        required_origins = [
+            "https://saas-development-guide-kki1omz4.devinapps.com",
+        ]
+        for required in required_origins:
+            if required not in origins:
+                origins.append(required)
+        return origins
     
     class Config:
         env_file = ".env"
