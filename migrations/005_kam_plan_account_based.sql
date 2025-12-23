@@ -176,7 +176,9 @@ CREATE INDEX IF NOT EXISTS idx_kam_risks_account_id ON kam_risks(account_id);
 -- ============================================
 -- 9. KAM COMPETITORS (Account-based)
 -- ============================================
-CREATE TABLE IF NOT EXISTS kam_competitors (
+DROP TABLE IF EXISTS kam_competitors CASCADE;
+
+CREATE TABLE kam_competitors (
     id SERIAL PRIMARY KEY,
     org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

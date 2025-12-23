@@ -18,7 +18,8 @@ class Database:
         
         try:
             is_internal = "railway.internal" in settings.DATABASE_URL
-            logger.info(f"Connecting to database (internal={is_internal})")
+            is_localhost = "localhost" in settings.DATABASE_URL or "127.0.0.1" in settings.DATABASE_URL
+            logger.info(f"Connecting to database (internal={is_internal}, localhost={is_localhost})")
             
             pool_kwargs = {
                 "dsn": settings.DATABASE_URL,
@@ -27,7 +28,8 @@ class Database:
                 "command_timeout": 60
             }
             
-            if not is_internal:
+            # Only use SSL for external non-localhost connections
+            if not is_internal and not is_localhost:
                 pool_kwargs["ssl"] = "require"
                 logger.info("Using SSL for external database connection")
             
