@@ -340,3 +340,43 @@ class ConfigRepository(BaseRepository):
                 "SELECT * FROM kam_action_types WHERE org_id = $1 AND is_active = true ORDER BY sort_order, name",
                 org_id
             )
+    
+    async def delete_account_category(self, category_id: int, org_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM account_categories WHERE id = $1 AND org_id = $2",
+                category_id, org_id
+            )
+            return result == "DELETE 1"
+    
+    async def delete_pipeline_stage(self, stage_id: int, org_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM pipeline_stages WHERE id = $1 AND org_id = $2",
+                stage_id, org_id
+            )
+            return result == "DELETE 1"
+    
+    async def delete_value_zone(self, zone_id: int, org_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM value_zones WHERE id = $1 AND org_id = $2",
+                zone_id, org_id
+            )
+            return result == "DELETE 1"
+    
+    async def delete_activity_type(self, type_id: int, org_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM activity_types WHERE id = $1 AND org_id = $2",
+                type_id, org_id
+            )
+            return result == "DELETE 1"
+    
+    async def delete_prioritization_criterion(self, criterion_id: int, org_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM prioritization_criteria WHERE id = $1 AND org_id = $2",
+                criterion_id, org_id
+            )
+            return result == "DELETE 1"

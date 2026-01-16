@@ -66,6 +66,25 @@ async def update_account_category(
     return AccountCategory(**dict(category))
 
 
+@router.delete("/account-categories/{category_id}")
+async def delete_account_category(
+    category_id: int,
+    current_user: User = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    config_repo = ConfigRepository(pool)
+    deleted = await config_repo.delete_account_category(
+        category_id=category_id,
+        org_id=current_user.org_id
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Category not found"
+        )
+    return {"message": "Category deleted successfully"}
+
+
 @router.get("/pipeline-stages")
 async def list_pipeline_stages(
     include_inactive: bool = False,
@@ -118,6 +137,25 @@ async def update_pipeline_stage(
     return PipelineStage(**dict(stage))
 
 
+@router.delete("/pipeline-stages/{stage_id}")
+async def delete_pipeline_stage(
+    stage_id: int,
+    current_user: User = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    config_repo = ConfigRepository(pool)
+    deleted = await config_repo.delete_pipeline_stage(
+        stage_id=stage_id,
+        org_id=current_user.org_id
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Stage not found"
+        )
+    return {"message": "Stage deleted successfully"}
+
+
 @router.get("/value-zones")
 async def list_value_zones(
     include_inactive: bool = False,
@@ -129,6 +167,25 @@ async def list_value_zones(
         current_user.org_id, include_inactive
     )
     return [dict(z) for z in zones]
+
+
+@router.delete("/value-zones/{zone_id}")
+async def delete_value_zone(
+    zone_id: int,
+    current_user: User = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    config_repo = ConfigRepository(pool)
+    deleted = await config_repo.delete_value_zone(
+        zone_id=zone_id,
+        org_id=current_user.org_id
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Value zone not found"
+        )
+    return {"message": "Value zone deleted successfully"}
 
 
 @router.get("/activity-types")
@@ -183,6 +240,25 @@ async def update_activity_type(
     return ActivityType(**dict(activity_type))
 
 
+@router.delete("/activity-types/{type_id}")
+async def delete_activity_type(
+    type_id: int,
+    current_user: User = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    config_repo = ConfigRepository(pool)
+    deleted = await config_repo.delete_activity_type(
+        type_id=type_id,
+        org_id=current_user.org_id
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Activity type not found"
+        )
+    return {"message": "Activity type deleted successfully"}
+
+
 @router.get("/prioritization-criteria")
 async def list_prioritization_criteria(
     include_inactive: bool = False,
@@ -194,6 +270,25 @@ async def list_prioritization_criteria(
         current_user.org_id, include_inactive
     )
     return [dict(c) for c in criteria]
+
+
+@router.delete("/prioritization-criteria/{criterion_id}")
+async def delete_prioritization_criterion(
+    criterion_id: int,
+    current_user: User = Depends(require_admin),
+    pool: asyncpg.Pool = Depends(get_db_pool)
+):
+    config_repo = ConfigRepository(pool)
+    deleted = await config_repo.delete_prioritization_criterion(
+        criterion_id=criterion_id,
+        org_id=current_user.org_id
+    )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Prioritization criterion not found"
+        )
+    return {"message": "Prioritization criterion deleted successfully"}
 
 
 @router.get("/abc-thresholds")
