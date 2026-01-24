@@ -146,9 +146,9 @@ async def get_forecast_report(
                     SELECT COALESCE(SUM(value), 0)
                     FROM opportunities
                     WHERE org_id = $1
-                    AND status = 'won'
-                    AND EXTRACT(MONTH FROM closed_at) = $2
-                    AND EXTRACT(YEAR FROM closed_at) = $3
+                    AND probability = 100
+                    AND EXTRACT(MONTH FROM updated_at) = $2
+                    AND EXTRACT(YEAR FROM updated_at) = $3
                     """,
                     current_user.org_id,
                     month_date.month,
@@ -202,8 +202,8 @@ async def get_activities_report(
                 u.full_name as kam_name,
                 COUNT(a.id) as total_activities,
                 COUNT(CASE WHEN a.status = 'completed' THEN 1 END) as completed,
-                COUNT(CASE WHEN a.status = 'pending' AND a.scheduled_date >= NOW() THEN 1 END) as pending,
-                COUNT(CASE WHEN a.status = 'pending' AND a.scheduled_date < NOW() THEN 1 END) as overdue
+                COUNT(CASE WHEN a.status = 'pending' AND (a.scheduled_at IS NULL OR a.scheduled_at >= NOW()) THEN 1 END) as pending,
+                COUNT(CASE WHEN a.status = 'pending' AND a.scheduled_at IS NOT NULL AND a.scheduled_at < NOW() THEN 1 END) as overdue
             FROM users u
             LEFT JOIN activities a ON u.id = a.user_id 
                 AND a.created_at >= $2
@@ -359,7 +359,7 @@ async def get_kam_plan_execution_report(
                 a.name,
                 (SELECT COUNT(*) FROM kam_actions ka WHERE ka.account_id = a.id) as total_actions,
                 (SELECT COUNT(*) FROM kam_actions ka WHERE ka.account_id = a.id AND ka.status = 'completed') as completed_actions,
-                (SELECT COUNT(DISTINCT pillar_id) FROM kam_pillars kp WHERE kp.account_id = a.id AND kp.level = 'strategic') as strategic_pillars
+                (SELECT COUNT(*) FROM kam_pillars kp WHERE kp.account_id = a.id AND kp.current_level = 'strategic') as strategic_pillars
             FROM accounts a
             WHERE a.org_id = $1 AND a.is_strategic = TRUE
         """
