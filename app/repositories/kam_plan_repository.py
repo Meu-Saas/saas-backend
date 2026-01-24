@@ -276,7 +276,7 @@ class StakeholderRepository(BaseRepository):
         async with self.pool.acquire() as conn:
             # Only select columns that match the Stakeholder schema
             # Don't include contact_full_name as it's not in the schema
-            return await conn.fetch(
+            rows = await conn.fetch(
                 """
                 SELECT s.id, s.org_id, s.account_id, s.contact_id, s.contact_name,
                        s.role, s.area, s.power_level, s.support_level, s.relationship_level,
@@ -288,6 +288,8 @@ class StakeholderRepository(BaseRepository):
                 """,
                 account_id, org_id
             )
+            # Convert asyncpg.Record to dict for proper serialization
+            return [dict(row) for row in rows]
     
     async def create(
         self, account_id: int, org_id: int, **kwargs
