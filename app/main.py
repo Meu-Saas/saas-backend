@@ -1,5 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from contextlib import asynccontextmanager
 from app.core.database import db
 from app.core.config import settings
@@ -7,6 +9,7 @@ from app.core.middleware import RequestIdMiddleware, RateLimitMiddleware
 from app.api.v1 import router as v1_router
 from app.routers import auth, accounts, meetings, opportunities
 import logging
+import traceback
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -34,10 +37,72 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DEBUG or settings.ENVIRONMENT != "production" else None
 )
 
-# CORS middleware must be added LAST so it's executed FIRST
-# This ensures preflight OPTIONS requests are handled correctly
+
+# Custom middleware to catch exceptions and add CORS headers to error responses
+class CORSExceptionMiddleware(BaseHTTPMiddleware):
+    """Middleware to ensure CORS headers are added to all responses, including errors."""
+    
+    async def dispatch(self, request: Request, call_next):
+        try:
+            response = await call_next(request)
+            return response
+        except Exception as e:
+            logger.error(f"Unhandled exception: {e}\n{traceback.format_exc()}")
+            
+            # Get the origin from the request
+            origin = request.headers.get("origin", "")
+            
+            # Create error response with CORS headers
+            response = JSONResponse(
+                status_code=500,
+                content={"detail": "Internal server error"}
+            )
+            
+            # Add CORS headers if origin is allowed
+            if origin in settings.cors_origins_list:
+                response.headers["Access-Control-Allow-Origin"] = origin
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+                response.headers["Access-Control-Allow-Headers"] = "*"
+            
+            return response
+
+
+# Global exception handler to ensure CORS headers on all error responses
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error(f"Global exception handler: {exc}\n{traceback.format_exc()}")
+    
+    origin = request.headers.get("origin", "")
+    
+    response = JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "error": str(exc) if settings.DEBUG else None}
+    )
+    
+    # Add CORS headers if origin is allowed
+    if origin in settings.cors_origins_list:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
+    
+    return response
+
+
+# Middleware order is IMPORTANT in FastAPI/Starlette:
+# - Middleware added FIRST is executed LAST (innermost)
+# - Middleware added LAST is executed FIRST (outermost)
+# 
+# We want CORS to be executed FIRST (outermost) so it can add headers to ALL responses.
+# Therefore, CORS middleware must be added LAST.
+
 logger.info(f"Configuring CORS with origins: {settings.cors_origins_list}")
 
+# Add middleware in order: RequestId -> RateLimit -> CORSException -> CORS
+# This means execution order is: CORS -> CORSException -> RateLimit -> RequestId
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(CORSExceptionMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -45,9 +110,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
-
-app.add_middleware(RateLimitMiddleware)
-app.add_middleware(RequestIdMiddleware)
 
 app.include_router(v1_router)
 
