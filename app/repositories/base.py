@@ -1,8 +1,15 @@
-from typing import TypeVar, Generic, Optional, List, Dict, Any
+from typing import TypeVar, Generic, Optional, List, Dict, Any, Set
 from abc import ABC, abstractmethod
 import asyncpg
+import re
 
 T = TypeVar('T')
+
+SAFE_IDENTIFIER_PATTERN = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
+
+
+def validate_identifier(identifier: str) -> bool:
+    return bool(SAFE_IDENTIFIER_PATTERN.match(identifier))
 
 
 class BaseRepository(ABC, Generic[T]):
@@ -13,6 +20,15 @@ class BaseRepository(ABC, Generic[T]):
     @abstractmethod
     def table_name(self) -> str:
         pass
+    
+    @property
+    def allowed_order_columns(self) -> Set[str]:
+        return {"id", "created_at", "updated_at", "name"}
+    
+    def _validate_order_by(self, order_by: str) -> str:
+        if order_by in self.allowed_order_columns and validate_identifier(order_by):
+            return order_by
+        return "id"
     
     async def get_by_id(self, id: int, org_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
         async with self.pool.acquire() as conn:
@@ -31,6 +47,7 @@ class BaseRepository(ABC, Generic[T]):
         order_by: str = "id",
         order_dir: str = "DESC"
     ) -> List[Dict[str, Any]]:
+        safe_order_by = self._validate_order_by(order_by)
         order_dir = "DESC" if order_dir.upper() == "DESC" else "ASC"
         
         async with self.pool.acquire() as conn:
@@ -38,14 +55,14 @@ class BaseRepository(ABC, Generic[T]):
                 query = f"""
                     SELECT * FROM {self.table_name} 
                     WHERE org_id = $1 
-                    ORDER BY {order_by} {order_dir}
+                    ORDER BY {safe_order_by} {order_dir}
                     LIMIT $2 OFFSET $3
                 """
                 return await conn.fetch(query, org_id, limit, offset)
             else:
                 query = f"""
                     SELECT * FROM {self.table_name} 
-                    ORDER BY {order_by} {order_dir}
+                    ORDER BY {safe_order_by} {order_dir}
                     LIMIT $1 OFFSET $2
                 """
                 return await conn.fetch(query, limit, offset)
