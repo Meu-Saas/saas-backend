@@ -274,11 +274,15 @@ class StakeholderRepository(BaseRepository):
         self, account_id: int, org_id: int
     ) -> List[Dict[str, Any]]:
         async with self.pool.acquire() as conn:
+            # Only select columns that match the Stakeholder schema
+            # Don't include contact_full_name as it's not in the schema
             return await conn.fetch(
                 """
-                SELECT s.*, c.name as contact_full_name
+                SELECT s.id, s.org_id, s.account_id, s.contact_id, s.contact_name,
+                       s.role, s.area, s.power_level, s.support_level, s.relationship_level,
+                       s.objective, s.engagement_strategy, s.show_in_orgchart, s.superior_id,
+                       s.created_at, s.updated_at
                 FROM kam_stakeholders s
-                LEFT JOIN contacts c ON s.contact_id = c.id
                 WHERE s.account_id = $1 AND s.org_id = $2
                 ORDER BY s.power_level DESC, s.id
                 """,
