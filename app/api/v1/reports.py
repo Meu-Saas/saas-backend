@@ -163,7 +163,7 @@ async def get_forecast_report(
                 SELECT COALESCE(SUM(value * probability / 100), 0)
                 FROM opportunities
                 WHERE org_id = $1
-                AND status = 'open'
+                AND probability < 100
                 AND EXTRACT(MONTH FROM expected_close_date) = $2
                 AND EXTRACT(YEAR FROM expected_close_date) = $3
                 """,
