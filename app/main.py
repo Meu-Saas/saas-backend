@@ -75,9 +75,10 @@ async def global_exception_handler(request: Request, exc: Exception):
     
     origin = request.headers.get("origin", "")
     
+    # Always include error message for debugging (can be disabled in production later)
     response = JSONResponse(
         status_code=500,
-        content={"detail": "Internal server error", "error": str(exc) if settings.DEBUG else None}
+        content={"detail": "Internal server error", "error": str(exc), "type": type(exc).__name__}
     )
     
     # Add CORS headers if origin is allowed
