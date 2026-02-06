@@ -62,6 +62,7 @@ class Settings(BaseSettings):
             "https://saas-crm-audit-app-dsyg3dyj.devinapps.com",
             "https://saas-crm-audit-app-7v4k5vf6.devinapps.com",
             "https://session-tracker-app-c2gfwedn.devinapps.com",
+            "https://kam-crm-app-olrzb745.devinapps.com",
         ]
         for required in required_origins:
             if required not in origins:
