@@ -46,6 +46,16 @@ class ABCThreshold(BaseModel):
     color: str
 
 
+DEFAULT_CRITERIA = [
+    {"name": "Potencial de Receita", "description": "Potencial de receita da conta", "weight": 25.0, "sort_order": 1},
+    {"name": "Alinhamento Estrategico", "description": "Alinhamento com a estrategia da empresa", "weight": 20.0, "sort_order": 2},
+    {"name": "Relacionamento", "description": "Qualidade do relacionamento com o cliente", "weight": 20.0, "sort_order": 3},
+    {"name": "Wallet Share", "description": "Participacao no orcamento do cliente", "weight": 15.0, "sort_order": 4},
+    {"name": "Risco de Churn", "description": "Risco de perda da conta (invertido)", "weight": 10.0, "sort_order": 5},
+    {"name": "Complexidade", "description": "Complexidade da operacao", "weight": 10.0, "sort_order": 6},
+]
+
+
 @router.get("/criteria", response_model=List[PrioritizationCriteria])
 async def get_criteria(
     current_user: User = Depends(get_current_active_user),
@@ -61,6 +71,26 @@ async def get_criteria(
             """,
             current_user.org_id
         )
+
+        if not criteria:
+            for c in DEFAULT_CRITERIA:
+                await conn.execute(
+                    """
+                    INSERT INTO prioritization_criteria (org_id, name, description, weight, sort_order, is_active)
+                    VALUES ($1, $2, $3, $4, $5, TRUE)
+                    """,
+                    current_user.org_id, c["name"], c["description"], c["weight"], c["sort_order"]
+                )
+            criteria = await conn.fetch(
+                """
+                SELECT id, name, description, weight
+                FROM prioritization_criteria
+                WHERE org_id = $1 AND is_active = TRUE
+                ORDER BY sort_order, id
+                """,
+                current_user.org_id
+            )
+
         return [dict(c) for c in criteria]
 
 
